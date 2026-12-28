@@ -4,6 +4,8 @@
 @preconcurrency import AVFoundation
 #endif
 
+/// Reference audio and generated waveforms are immutable, fully evaluated snapshots
+/// that can be retained and shared across tasks. Model instances require serialized use.
 public protocol SpeechGenerationModel: AnyObject {
     var sampleRate: Int { get }
     var defaultGenerationParameters: GenerateParameters { get }
@@ -11,16 +13,16 @@ public protocol SpeechGenerationModel: AnyObject {
     func generate(
         text: String,
         voice: String?,
-        refAudio: MLXArray?,
+        refAudio: MaterializedArray?,
         refText: String?,
         language: String?,
         generationParameters: GenerateParameters
-    ) async throws -> MLXArray
+    ) async throws -> MaterializedArray
 
     func generateStream(
         text: String,
         voice: String?,
-        refAudio: MLXArray?,
+        refAudio: MaterializedArray?,
         refText: String?,
         language: String?,
         generationParameters: GenerateParameters
@@ -29,7 +31,7 @@ public protocol SpeechGenerationModel: AnyObject {
     func generateStream(
         text: String,
         voice: String?,
-        refAudio: MLXArray?,
+        refAudio: MaterializedArray?,
         refText: String?,
         language: String?,
         generationParameters: GenerateParameters,
@@ -41,18 +43,18 @@ public extension SpeechGenerationModel {
     func generate(
         text: String,
         voice: String?,
-        refAudio: MLXArray?,
+        refAudio: MaterializedArray?,
         refText: String?,
         language: String?,
         generationParameters: GenerateParameters? = nil
-    ) async throws -> MLXArray {
+    ) async throws -> MaterializedArray {
         try await generate(text: text, voice: voice, refAudio: refAudio, refText: refText, language: language, generationParameters: generationParameters ?? defaultGenerationParameters)
     }
 
     func generateSamplesStream(
         text: String,
         voice: String?,
-        refAudio: MLXArray?,
+        refAudio: MaterializedArray?,
         refText: String?,
         language: String?,
         generationParameters: GenerateParameters? = nil,
@@ -69,7 +71,7 @@ public extension SpeechGenerationModel {
         )
         return proxyAudioStream(stream, extract: {
             guard case .audio(let samples) = $0 else { return nil }
-            return samples.asArray(Float.self)
+            return monoSamples(samples)
         })
     }
 
@@ -78,7 +80,7 @@ public extension SpeechGenerationModel {
     func generatePCMBufferStream(
         text: String,
         voice: String?,
-        refAudio: MLXArray?,
+        refAudio: MaterializedArray?,
         refText: String?,
         language: String?,
         generationParameters: GenerateParameters? = nil,
@@ -118,7 +120,7 @@ public extension SpeechGenerationModel {
     func generateStream(
         text: String,
         voice: String?,
-        refAudio: MLXArray?,
+        refAudio: MaterializedArray?,
         refText: String?,
         language: String?,
         generationParameters: GenerateParameters,
@@ -136,11 +138,17 @@ public extension SpeechGenerationModel {
     }
 }
 
+private func monoSamples(_ audio: MaterializedArray) -> [Float] {
+    let values = audio.asArray(Float.self)
+    guard audio.shape.count == 2, audio.shape[1] == 2 else { return values }
+    return stride(from: 0, to: values.count, by: 2).map { (values[$0] + values[$0 + 1]) / 2 }
+}
+
 private func proxyAudioStream<T: Sendable, U: Sendable>(
     _ upstream: AsyncThrowingStream<T, Error>,
     extract: @Sendable @escaping (T) -> U?
 ) -> AsyncThrowingStream<U, Error> {
-    AsyncThrowingStream<U, Error> { continuation in
+    return AsyncThrowingStream<U, Error> { continuation in
         let task = Task { @Sendable in
             do {
                 for try await value in upstream {

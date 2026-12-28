@@ -13,6 +13,11 @@ final actor Mic {
 
     private var transcriber: GLMASRModel?
     private var detector: SileroVAD?
+
+    /// Passing these explicitly selects the overload that splits recordings longer than 30 seconds
+    /// into chunks; the plain `generate(audio:)` doesn't, and stops after 128 tokens. The token
+    /// limit applies to each chunk.
+    private let transcriptionParams = STTGenerateParameters(maxTokens: 512, temperature: 0)
     private let phraseContinuation: AsyncStream<String>.Continuation
     private let recorder: Recorder
 
@@ -104,7 +109,7 @@ final actor Mic {
                 await delegate.setTranscribingMode()
 
                 let block = concatenated(audioChain)
-                let text = transcriber.generate(audio: block).text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = transcriber.generate(audio: block, generationParameters: transcriptionParams).text.trimmingCharacters(in: .whitespacesAndNewlines)
                 phraseContinuation.yield(text)
             }
 
@@ -217,7 +222,7 @@ final actor Mic {
                                 lastNonSpeakingBlocks = []
                                 state = nil
 
-                                let text = transcriber.generate(audio: block).text.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let text = transcriber.generate(audio: block, generationParameters: transcriptionParams).text.trimmingCharacters(in: .whitespacesAndNewlines)
                                 phraseContinuation.yield(text)
                             }
                         }

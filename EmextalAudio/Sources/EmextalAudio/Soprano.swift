@@ -198,6 +198,9 @@ public class SopranoModel: Module, KVCacheDimensionProvider, SpeechGenerationMod
         return configuration.hiddenLayers
     }
 
+    // Local only: required by MLXLMCommon, which upstream no longer uses.
+    public var kvCacheStart: KVCacheStart { .deferred }
+
     public init(_ config: SopranoConfiguration) {
         self.configuration = config
         self.vocabularySize = config.vocabularySize
@@ -281,11 +284,11 @@ public class SopranoModel: Module, KVCacheDimensionProvider, SpeechGenerationMod
     public func generate(
         text: String,
         voice: String?,
-        refAudio _: MLXArray?,
+        refAudio _: MaterializedArray?,
         refText _: String?,
         language _: String?,
         generationParameters: GenerateParameters
-    ) async throws -> MLXArray {
+    ) async throws -> MaterializedArray {
         try await generate(
             text: text,
             voice: voice,
@@ -297,7 +300,7 @@ public class SopranoModel: Module, KVCacheDimensionProvider, SpeechGenerationMod
     public func generateStream(
         text: String,
         voice: String?,
-        refAudio _: MLXArray?,
+        refAudio _: MaterializedArray?,
         refText _: String?,
         language _: String?,
         generationParameters: GenerateParameters
@@ -571,7 +574,7 @@ public class SopranoModel: Module, KVCacheDimensionProvider, SpeechGenerationMod
     ///   - text: Input text to synthesize
     ///   - voice: Voice name (unused in base Soprano)
     ///   - parameters: Generation parameters
-    /// - Returns: Generated audio as MLXArray
+    /// - Returns: Generated audio as an immutable MaterializedArray
     public func generate(
         text: String,
         voice: String? = nil,
@@ -583,7 +586,7 @@ public class SopranoModel: Module, KVCacheDimensionProvider, SpeechGenerationMod
             repetitionPenalty: 1.5,
             repetitionContextSize: 30
         )
-    ) async throws -> MLXArray {
+    ) async throws -> MaterializedArray {
         guard self.tokenizer != nil else {
             throw SopranoError.modelNotInitialized("Tokenizer not loaded")
         }
@@ -635,17 +638,17 @@ public class SopranoModel: Module, KVCacheDimensionProvider, SpeechGenerationMod
                 let inputIds = self.tokenize(promptText)
                 var allHiddenStates: [MLXArray] = []
 
-                for await (token, hiddenState) in self.streamGenerate(
-                    inputIds: inputIds,
+                for await step in self.streamGenerate(
+                    inputIds: inputIds.materialized(),
                     maxTokens: maxTokens,
                     temperature: parameters.temperature,
                     topP: parameters.topP,
                     repetitionPenalty: parameters.repetitionPenalty ?? 1.0,  // Match Python (no penalty)
                     repetitionContextSize: parameters.repetitionContextSize
                 ) {
-                    allHiddenStates.append(hiddenState)
+                    allHiddenStates.append(step.hiddenState)
 
-                    if token != nil {
+                    if step.token != nil {
                         totalTokens += 1
                     }
                 }
@@ -684,7 +687,7 @@ public class SopranoModel: Module, KVCacheDimensionProvider, SpeechGenerationMod
             throw SopranoError.generationFailed("No audio generated")
         }
 
-        return finalAudio
+        return finalAudio.materialized()
     }
 
     /// Generate audio with streaming events.
@@ -698,7 +701,7 @@ public class SopranoModel: Module, KVCacheDimensionProvider, SpeechGenerationMod
             repetitionPenalty: 1.5,
             repetitionContextSize: 30
         )
-    ) -> AsyncThrowingStream<SopranoGeneration, Error> {
+    ) -> sending AsyncThrowingStream<SopranoGeneration, Error> {
         let (stream, continuation) = AsyncThrowingStream<SopranoGeneration, Error>.makeStream()
         let task = Task { @Sendable [weak self, continuation] in
             guard let self else { return }
@@ -723,17 +726,17 @@ public class SopranoModel: Module, KVCacheDimensionProvider, SpeechGenerationMod
                     let inputIds = self.tokenize(promptText)
                     var allHiddenStates: [MLXArray] = []
                     
-                    for await (token, hiddenState) in self.streamGenerate(
-                        inputIds: inputIds,
+                    for await step in self.streamGenerate(
+                        inputIds: inputIds.materialized(),
                         maxTokens: maxTokens,
                         temperature: parameters.temperature,
                         topP: parameters.topP,
                         repetitionPenalty: parameters.repetitionPenalty ?? 1.0,  // Match Python (no penalty)
                         repetitionContextSize: parameters.repetitionContextSize
                     ) {
-                        allHiddenStates.append(hiddenState)
+                        allHiddenStates.append(step.hiddenState)
                         
-                        if let tokenVal = token {
+                        if let tokenVal = step.token {
                             continuation.yield(.token(tokenVal))
                         }
                     }
@@ -795,91 +798,102 @@ public class SopranoModel: Module, KVCacheDimensionProvider, SpeechGenerationMod
         return stream
     }
 
+    private struct HiddenStateEvent: Sendable {
+        let token: Int?
+        let hiddenState: MaterializedArray
+    }
+
     /// Stream generate tokens and hidden states.
     private func streamGenerate(
-        inputIds: MLXArray,
+        inputIds: MaterializedArray,
         maxTokens: Int,
         temperature: Float,
         topP: Float,
         repetitionPenalty: Float = 1.5,
         repetitionContextSize: Int = 30
-    ) -> AsyncStream<(Int?, MLXArray)> {
-        AsyncStream { continuation in
-            let task = Task {
-                var ids = inputIds
-                if ids.ndim == 1 {
-                    ids = ids.expandedDimensions(axis: 0)
-                }
-
-                // Create KV cache
-                let cache = self.makeCache()
-
-                // Prefill
-                let (logits, hiddenStates) = self.forwardWithHiddenStates(ids, cache: cache)
-                eval(logits, hiddenStates)
-
-                // Yield last hidden state from prefill (last position along sequence dim)
-                let lastHiddenState = hiddenStates[0..., (hiddenStates.shape[1] - 1)..<hiddenStates.shape[1], 0...]
-                continuation.yield((nil, lastHiddenState))
-
-                // Create sampler
-                let sampler = TopPSampler(temperature: temperature, topP: topP)
-
-                // Track generated tokens for repetition penalty
-                var generatedTokens: [Int] = []
-
-                // Generate tokens
-                var currentLogits = logits
-
-                for _ in 0..<maxTokens {
-                    if Task.isCancelled { break }
-                    // Get last logits
-                    var lastLogits = currentLogits[0..., -1, 0...]
-                    eval(lastLogits)
-
-                    // Apply repetition penalty
-                    if repetitionPenalty != 1.0 && !generatedTokens.isEmpty {
-                        let contextTokens = Array(generatedTokens.suffix(repetitionContextSize))
-                        lastLogits = applyRepetitionPenalty(
-                            logits: lastLogits,
-                            tokens: contextTokens,
-                            penalty: repetitionPenalty
-                        )
-                    }
-
-                    // Sample next token
-                    let nextToken: MLXArray
-                    if temperature == 0 {
-                        nextToken = argMax(lastLogits, axis: -1, keepDims: true)
-                    } else {
-                        nextToken = sampler.sample(logits: lastLogits)
-                    }
-
-                    let tokenId = nextToken.item(Int.self)
-
-                    // Check for stop token ([STOP] = token ID 3)
-                    if tokenId == self.stopTokenId {
-                        break
-                    }
-
-                    // Track token for repetition penalty
-                    generatedTokens.append(tokenId)
-
-                    // Forward pass with new token
-                    let nextTokenExpanded = nextToken.reshaped([1, 1])
-                    let (newLogits, newHiddenStates) = self.forwardWithHiddenStates(nextTokenExpanded, cache: cache)
-
-                    let newLastHiddenState = newHiddenStates[0..., (newHiddenStates.shape[1] - 1)..<newHiddenStates.shape[1], 0...]
-                    eval(newLastHiddenState)
-                    continuation.yield((tokenId, newLastHiddenState))
-
-                    currentLogits = newLogits
-                }
-
-                continuation.finish()
+    ) -> AsyncStream<HiddenStateEvent> {
+        let input = inputIds
+        let (stream, continuation) = AsyncStream<HiddenStateEvent>.makeStream()
+        let task = Task { @Sendable in
+            var ids: MLXArray = input
+            if ids.ndim == 1 {
+                ids = ids.expandedDimensions(axis: 0)
             }
-            continuation.onTermination = { @Sendable _ in task.cancel() }
+
+            // Create KV cache
+            let cache = self.makeCache()
+
+            // Prefill
+            let (logits, hiddenStates) = self.forwardWithHiddenStates(ids, cache: cache)
+            eval(logits, hiddenStates)
+
+            // Yield last hidden state from prefill (last position along sequence dim)
+            let lastHiddenState = self.lastHiddenStateSnapshot(hiddenStates)
+            continuation.yield(HiddenStateEvent(token: nil, hiddenState: lastHiddenState))
+
+            // Create sampler
+            let sampler = TopPSampler(temperature: temperature, topP: topP)
+
+            // Track generated tokens for repetition penalty
+            var generatedTokens: [Int] = []
+
+            // Generate tokens
+            var currentLogits = logits
+
+            for _ in 0..<maxTokens {
+                if Task.isCancelled { break }
+                // Get last logits
+                var lastLogits = currentLogits[0..., -1, 0...]
+                eval(lastLogits)
+
+                // Apply repetition penalty
+                if repetitionPenalty != 1.0 && !generatedTokens.isEmpty {
+                    let contextTokens = Array(generatedTokens.suffix(repetitionContextSize))
+                    lastLogits = applyRepetitionPenalty(
+                        logits: lastLogits,
+                        tokens: contextTokens,
+                        penalty: repetitionPenalty
+                    )
+                }
+
+                // Sample next token
+                let nextToken: MLXArray
+                if temperature == 0 {
+                    nextToken = argMax(lastLogits, axis: -1, keepDims: true)
+                } else {
+                    nextToken = sampler.sample(logits: lastLogits)
+                }
+
+                let tokenId = nextToken.item(Int.self)
+
+                // Check for stop token ([STOP] = token ID 3)
+                if tokenId == self.stopTokenId {
+                    break
+                }
+
+                // Track token for repetition penalty
+                generatedTokens.append(tokenId)
+
+                // Forward pass with new token
+                let nextTokenExpanded = nextToken.reshaped([1, 1])
+                let (newLogits, newHiddenStates) = self.forwardWithHiddenStates(nextTokenExpanded, cache: cache)
+
+                let newLastHiddenState = self.lastHiddenStateSnapshot(newHiddenStates)
+                continuation.yield(HiddenStateEvent(token: tokenId, hiddenState: newLastHiddenState))
+
+                currentLogits = newLogits
+            }
+
+            continuation.finish()
         }
+        continuation.onTermination = { @Sendable _ in task.cancel() }
+        return stream
+    }
+
+    /// Capture the last hidden state as an immutable snapshot for the consumer.
+    private func lastHiddenStateSnapshot(_ hiddenStates: MLXArray) -> MaterializedArray {
+        let last = hiddenStates[0..., (hiddenStates.dim(1) - 1)..<hiddenStates.dim(1), 0...]
+        return last.materialized()
     }
 
     /// Apply repetition penalty to logits
