@@ -344,23 +344,21 @@ import WebKit
 
             var first = true
 
-            for await token in brain.reply(in: session, to: trimmedText, images: images) {
-                switch token {
-                case let .text(item):
-                    appendText(item, first: &first)
-                    speechBuffer.append(item)
-                    switch speechBuffer.last {
-                    case ":", "!", "?", ".", ")", "\n":
+            for await part in brain.reply(in: session, to: trimmedText, images: images) {
+                switch part {
+                case let .thinking(text):
+                    // Shown in the log, but not read aloud.
+                    appendText(text, first: &first)
+
+                case let .answer(piece):
+                    appendText(piece.text, first: &first)
+                    speechBuffer.append(piece.text)
+                    if piece.endsSentence {
                         if !textOnly {
                             await speaker.queue(speechBuffer)
                         }
                         speechBuffer.removeAll(keepingCapacity: true)
-                    default: break
                     }
-
-                case let .tag(token):
-                    appendText(token, first: &first)
-                    speechBuffer.append(token)
                 }
             }
 

@@ -39,48 +39,72 @@ final class Brain {
         )
     }
 
-    /// Streams a reply to `text`, yielding parsed text/tag tokens. Encapsulates the raw token stream
-    /// plus the thinking-tag and Harmony post-processing (`TokenIngestion` → `TextProcessor`).
+    enum ReplyPart {
+        /// Part of the model's private reasoning, wrapped in `<think>` tags for the log to render.
+        case thinking(String)
+        /// Part of the answer itself.
+        case answer(SentenceSplitter.Piece)
+    }
+
+    /// Streams a reply to `text`. The package separates each model family's reasoning from its answer;
+    /// this puts the reasoning back between `<think>` tags, which is how the log stores and shows it.
     ///
     /// Cancelling the task that consumes the returned stream tears the generation down promptly: the
-    /// internal token/processor tasks are unstructured, so they don't get cancelled on their own;
-    /// the stream's `onTermination` (which fires on normal completion *and* on consumer cancellation)
-    /// forwards the cancellation so reset/barge-in doesn't block until the full reply generates.
-    func reply(in session: ChatSession, to text: String, images: [UserInput.Image]) -> AsyncStream<TokenIngestion.Output> {
-        let tokenIngestion = TokenIngestion(initialBuffer: model.variant.injectThinkingTag ? "<think>" : "")
-        let textProcessor = TextProcessor(harmony: model.variant.usesHarmony ? .idle : .notApplicable)
+    /// generation task is unstructured, so it doesn't get cancelled on its own; the stream's
+    /// `onTermination` (which fires on normal completion *and* on consumer cancellation) forwards the
+    /// cancellation so reset/barge-in doesn't block until the full reply generates.
+    func reply(in session: ChatSession, to text: String, images: [UserInput.Image]) -> AsyncStream<ReplyPart> {
+        let (stream, continuation) = AsyncStream.makeStream(of: ReplyPart.self)
 
-        let tokenTask = Task {
-            defer {
-                tokenIngestion.done()
-            }
-            for try await item in session.streamResponse(to: text, images: images, videos: []) {
-                tokenIngestion.ingest(text: item)
-            }
-        }
+        let task = Task {
+            var splitter = SentenceSplitter()
+            var isThinking = false
 
-        let processorTask = Task {
-            defer {
-                textProcessor.done()
+            func endThinking() {
+                if isThinking {
+                    continuation.yield(.thinking("\n</think>\n\n"))
+                    isThinking = false
+                }
             }
-            for await item in tokenIngestion.output {
-                textProcessor.ingest(token: item)
+
+            do {
+                for try await item in session.streamDetails(to: text, images: images, videos: []) {
+                    switch item {
+                    case let .reasoning(thought):
+                        if !isThinking {
+                            if let piece = splitter.finish() {
+                                continuation.yield(.answer(piece))
+                            }
+                            continuation.yield(.thinking("<think>\n"))
+                            isThinking = true
+                        }
+                        continuation.yield(.thinking(thought))
+
+                    case let .chunk(chunk):
+                        endThinking()
+                        for piece in splitter.ingest(chunk) {
+                            continuation.yield(.answer(piece))
+                        }
+
+                    case .info, .rejectedToolCall, .steering, .toolCall:
+                        break
+                    }
+                }
+            } catch {
+                if !(error is CancellationError) {
+                    log("Warning: Reply generation failed: \(error)")
+                }
             }
-        }
 
-        let (stream, continuation) = AsyncStream.makeStream(of: TokenIngestion.Output.self)
-
-        let pump = Task {
-            for await token in textProcessor.output {
-                continuation.yield(token)
+            endThinking()
+            if let piece = splitter.finish() {
+                continuation.yield(.answer(piece))
             }
             continuation.finish()
         }
 
         continuation.onTermination = { _ in
-            tokenTask.cancel()
-            processorTask.cancel()
-            pump.cancel()
+            task.cancel()
         }
 
         return stream

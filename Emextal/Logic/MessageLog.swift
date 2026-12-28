@@ -40,7 +40,7 @@ final actor MessageLog {
                     Chat.Message(role: .user, content: item.prompt, images: [item.image].compactMap(\.self).map { .url($0) }, videos: [])
                 )
                 result.append(
-                    Chat.Message(role: .assistant, content: item.text, images: [], videos: [])
+                    Chat.Message(role: .assistant, content: item.answerText, images: [], videos: [])
                 )
             }
             return FinalWrapper(result)

@@ -12,6 +12,13 @@ nonisolated struct Turn: Codable {
         prompt.count + text.count
     }
 
+    /// The reply without its `<think>` blocks. Models expect earlier turns to hold only the answer.
+    /// An interrupted reply can leave the last block unclosed.
+    var answerText: String {
+        text.replacing(/(?s)<think>.*?(?:<\/think>|$)/, with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     func renderHtml(parser: MarkdownParser) -> String {
         // Transcription turns carry no prompt; skip the heading so the text renders as body copy.
         let promptText: String? = prompt.isEmpty ? nil : "\n#### \(prompt.addingUnicodeEntities())"

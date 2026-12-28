@@ -134,15 +134,6 @@ extension Model {
             }
         }
 
-        var usesHarmony: Bool {
-            switch self {
-            case .gptOss:
-                true
-            case .gemma4, .gptOssLarge, .llama, .nemotron3, .qwen3coderNext, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .bonsai2:
-                false
-            }
-        }
-
         var warningBeforeStart: Bool {
             (memoryEstimate + Model.gb) > Memory.memoryLimit
         }
@@ -231,15 +222,6 @@ extension Model {
                 .llm
             case .gemma4, .qwen36deckard, .qwen36moe, .qwen36regular, .qwen38regular, .bonsai2:
                 .vlm
-            }
-        }
-
-        var injectThinkingTag: Bool {
-            switch self {
-            case .nemotron3:
-                true
-            case .gemma4, .gptOss, .gptOssLarge, .llama, .qwen3coderNext, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .bonsai2:
-                false
             }
         }
 
