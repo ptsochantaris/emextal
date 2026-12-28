@@ -350,6 +350,10 @@ import WebKit
                     // Shown in the log, but not read aloud.
                     appendText(text, first: &first)
 
+                case let .failure(error):
+                    // Shown in the log, but not read aloud.
+                    appendText("\n\n**Could not complete the reply:** \(error)", first: &first)
+
                 case let .answer(piece):
                     appendText(piece.text, first: &first)
                     speechBuffer.append(piece.text)

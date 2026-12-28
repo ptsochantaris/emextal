@@ -10,6 +10,9 @@ import MLXLMCommon
 final class Brain {
     private let model: Model
 
+    /// Held here so the memory is freed when the conversation ends.
+    private var modelContainer: ModelContainer?
+
     init(model: Model) {
         self.model = model
     }
@@ -21,13 +24,13 @@ final class Brain {
     /// Downloads (if needed) and loads the language model into memory, reporting into the supplied
     /// parent progress. Must complete before `makeSession` can produce a session.
     func install(parentProgress: Progress, progressCount: Int64, detailHandler: (@MainActor (String?) -> Void)? = nil) async throws {
-        try await model.install(parentProgress: parentProgress, progressCount: progressCount, detailHandler: detailHandler)
+        modelContainer = try await model.install(parentProgress: parentProgress, progressCount: progressCount, detailHandler: detailHandler)
     }
 
     /// Builds a fresh chat session seeded with prior history. Returns `nil` if the model isn't
     /// installed yet.
     func makeSession(history: [Chat.Message]) -> ChatSession? {
-        guard let modelContainer = model.modelContainer else {
+        guard let modelContainer else {
             log("Warning: The model is not installed.")
             return nil
         }
@@ -44,6 +47,8 @@ final class Brain {
         case thinking(String)
         /// Part of the answer itself.
         case answer(SentenceSplitter.Piece)
+        /// Generation stopped with an error.
+        case failure(any Error)
     }
 
     /// Streams a reply to `text`. The package separates each model family's reasoning from its answer;
@@ -66,6 +71,8 @@ final class Brain {
                     isThinking = false
                 }
             }
+
+            var failure: (any Error)?
 
             do {
                 for try await item in session.streamDetails(to: text, images: images, videos: []) {
@@ -93,12 +100,16 @@ final class Brain {
             } catch {
                 if !(error is CancellationError) {
                     log("Warning: Reply generation failed: \(error)")
+                    failure = error
                 }
             }
 
             endThinking()
             if let piece = splitter.finish() {
                 continuation.yield(.answer(piece))
+            }
+            if let failure {
+                continuation.yield(.failure(failure))
             }
             continuation.finish()
         }

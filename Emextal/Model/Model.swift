@@ -27,8 +27,6 @@ final class Model: Hashable, Identifiable, Sendable {
         modelDirectory != nil
     }
 
-    var modelContainer: ModelContainer?
-
     static func installModel(id: String, parentProgress: Progress, progressCount: Int64, detailHandler: (@MainActor (String?) -> Void)? = nil) async throws -> URL {
         let repoId = Repo.ID(stringLiteral: id)
         let modelDestination = HubCache.default.snapshotPath(repo: repoId, kind: .model, revision: "main")
@@ -79,7 +77,9 @@ final class Model: Hashable, Identifiable, Sendable {
         }
     }
 
-    func install(parentProgress: Progress, progressCount: Int64, detailHandler: (@MainActor (String?) -> Void)? = nil) async throws {
+    /// Downloads the model if needed and loads it into memory. The caller owns the result: models live in
+    /// the registry for as long as the app runs, so holding on to it here would never free that memory.
+    func install(parentProgress: Progress, progressCount: Int64, detailHandler: (@MainActor (String?) -> Void)? = nil) async throws -> ModelContainer {
         defer {
             updateStatus()
         }
@@ -89,8 +89,33 @@ final class Model: Hashable, Identifiable, Sendable {
         // Reading a multi-gigabyte model off disk is slow enough to look like another stall, so the
         // detail line has to say what is happening now that the download is behind us.
         detailHandler?("Loading into memory…")
-        modelContainer = try await loadModelContainer(from: snapshotPath, using: loader)
+        let configuration = ModelConfiguration(directory: snapshotPath, embeddingStorage: Self.embeddingStorage(for: snapshotPath))
+        let container = try await loadModelContainer(from: NoDownloader(), using: loader, configuration: configuration)
+        let memory = try? await container.memory()
+        MemoryStats.bytesOnDisk = memory?.backed ?? 0
+        if let memory {
+            log("Model loaded: \(memoryFormatter.format(Int64(memory.total))), of which \(memoryFormatter.format(Int64(memory.backed))) stays on disk")
+        }
         detailHandler?(nil)
+        return container
+    }
+
+    /// Whether a model's lookup tables should stay on disk, which is what lets Qwen 4 fit on smaller Macs.
+    ///
+    /// The package's `.automatic` policy makes the same comparison, but doesn't follow symlinks when it
+    /// adds up file sizes. Every file in a Hub snapshot is a symlink, so it sees a few bytes per file and
+    /// always loads everything into memory.
+    private static func embeddingStorage(for snapshot: URL) -> EmbeddingStoragePolicy {
+        guard let workingSet = GPU.maxRecommendedWorkingSetBytes(),
+              let files = try? FileManager.default.contentsOfDirectory(at: snapshot, includingPropertiesForKeys: nil)
+        else {
+            return .automatic
+        }
+        let weightBytes = files
+            .filter { $0.pathExtension == "safetensors" }
+            .compactMap { try? $0.resolvingSymlinksInPath().resourceValues(forKeys: [.fileSizeKey]).fileSize }
+            .reduce(0, +)
+        return weightBytes > workingSet ? .backed : .resident
     }
 
     func delete() {
@@ -201,5 +226,13 @@ final class Model: Hashable, Identifiable, Sendable {
     var shouldWarnAboutMemory: Bool {
         let limit = Int64(Double(Memory.memoryLimit) * 0.9)
         return variant.memoryEstimate > limit
+    }
+}
+
+/// The package only accepts a full `ModelConfiguration` alongside a downloader. Ours always names a local
+/// directory, so this is never asked for anything.
+private nonisolated struct NoDownloader: Downloader {
+    func download(id: String, revision _: String?, matching _: [String], useLatest _: Bool, progressHandler _: @Sendable @escaping (Progress) -> Void) async throws -> URL {
+        throw URLError(.unsupportedURL, userInfo: [NSLocalizedDescriptionKey: "Unexpected download of \(id)"])
     }
 }

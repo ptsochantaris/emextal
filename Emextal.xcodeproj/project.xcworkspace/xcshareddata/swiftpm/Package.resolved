@@ -96,8 +96,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/huggingface/swift-jinja.git",
       "state" : {
-        "revision" : "1e4d0dc69f7ec1277131fb3853808229c5991825",
-        "version" : "2.5.2"
+        "revision" : "2066e6784a80e9f3daa4d9f8a2acecf5337ba1a6",
+        "version" : "3.5.0"
       }
     },
     {
@@ -132,8 +132,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/aleroot/swift-tokenizers",
       "state" : {
-        "revision" : "646c5faff60a8effbf220ff0e9af0911fb77a5bf",
-        "version" : "1.0.0"
+        "revision" : "f1239cf1fdf6030361938a5cd5a174df281ac298",
+        "version" : "1.2.0"
       }
     },
     {
