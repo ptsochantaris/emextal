@@ -1,6 +1,7 @@
 enum Registry {
     static let allModels: [Model] = [
         .init(category: .qwen, variant: .qwen38regular),
+        .init(category: .qwen, variant: .qwen4moe),
         .init(category: .qwen, variant: .qwen36regular),
         .init(category: .qwen, variant: .qwen36moe),
         .init(category: .qwen, variant: .qwen3coderNext),
@@ -9,7 +10,7 @@ enum Registry {
         .init(category: .openAi, variant: .gptOss),
         .init(category: .llamas, variant: .llama),
         .init(category: .tiny, variant: .smol),
-        .init(category: .experimental, variant: .bonsai2),
+        .init(category: .experimental, variant: .bonsai25),
         .init(category: .experimental, variant: .qwen36deckard),
         .init(category: .experimental, variant: .nemotron3)
     ]

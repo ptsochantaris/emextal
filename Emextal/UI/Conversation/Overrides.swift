@@ -56,6 +56,11 @@ struct ParamsView: View {
         case unbounded, window
     }
 
+    /// Some models only run with a plain unbounded cache, which leaves nothing to choose here.
+    private var hasCacheOptions: Bool {
+        model.variant.supportsContextWindow || model.variant.supportsQuantisation
+    }
+
     private let minContextTokens = 4096
     private let contextStep = 1024
 
@@ -90,13 +95,15 @@ struct ParamsView: View {
             Text("Context Cache")
                 .opacity(0.8)
             Spacer()
-            Picker("Context Cache", selection: cacheKindBinding) {
-                Text("Unbounded").tag(CacheKind.unbounded)
-                Text("Window").tag(CacheKind.window)
+            if model.variant.supportsContextWindow {
+                Picker("Context Cache", selection: cacheKindBinding) {
+                    Text("Unbounded").tag(CacheKind.unbounded)
+                    Text("Window").tag(CacheKind.window)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
             }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .fixedSize()
         }
     }
 
@@ -279,7 +286,9 @@ struct ParamsView: View {
             if model.variant.acceptsSystemPrompt {
                 systemPromptBlock
             }
-            cacheBlock
+            if hasCacheOptions {
+                cacheBlock
+            }
             slidersColumn
             if model.variant.supportsThinkingSwitch {
                 reasoningToggle
@@ -290,10 +299,11 @@ struct ParamsView: View {
 
     private var regularBody: some View {
         VStack(spacing: 24) {
-            if model.variant.acceptsSystemPrompt {
-                promptCacheGrid
-            } else {
-                cacheBlock
+            switch (model.variant.acceptsSystemPrompt, hasCacheOptions) {
+            case (true, true): promptCacheGrid
+            case (true, false): systemPromptBlock
+            case (false, true): cacheBlock
+            case (false, false): EmptyView()
             }
             slidersRow
             bottomBar

@@ -16,7 +16,8 @@ extension Model {
     }
 
     enum Variant: Identifiable {
-        case qwen36regular,
+        case qwen4moe,
+             qwen36regular,
              qwen36moe,
              qwen36deckard,
              qwen38regular,
@@ -27,11 +28,12 @@ extension Model {
              smol,
              llama,
              gemma4,
-             bonsai2
+             bonsai25
 
         var repoId: String {
             switch self {
-            case .bonsai2: "prism-ml/Ternary-Bonsai-2-27B-mlx-2bit"
+            case .bonsai25: "prism-ml/Ternary-Bonsai-2.5-27B-mlx-2bit"
+            case .qwen4moe: "mlx-community/Qwen4-35B-A3B-4bit"
             case .qwen38regular: "mlx-community/Qwen3.8-27B-OptiQ-4bit"
             case .qwen36regular: "mlx-community/Qwen3.6-27B-OptiQ-4bit"
             case .qwen36moe: "mlx-community/Qwen3.6-35B-A3B-OptiQ-4bit"
@@ -54,7 +56,7 @@ extension Model {
             switch self {
             case .qwen3coderNext:
                 "You are an AI coding assistant"
-            case .gemma4, .gptOss, .gptOssLarge, .llama, .nemotron3, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .bonsai2:
+            case .gemma4, .gptOss, .gptOssLarge, .llama, .nemotron3, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .qwen4moe, .bonsai25:
                 "You are a conversational AI chatbot"
             }
         }
@@ -76,7 +78,8 @@ extension Model {
             case .gemma4: "18.4 GB"
             case .qwen36deckard: "41.5 GB"
             case .qwen38regular: "20.7 GB"
-            case .bonsai2: "8.6 GB"
+            case .bonsai25: "8.9 GB"
+            case .qwen4moe: "32.2 GB"
             }
         }
 
@@ -93,7 +96,10 @@ extension Model {
             case .llama: 39 * gb
             case .gemma4: 23 * gb
             case .qwen36deckard: 42 * gb
-            case .bonsai2: 12 * gb
+            case .bonsai25: 12 * gb
+            // Well under the download size: 11.5 GB of it is n-gram lookup tables, which mlx-swift-lm leaves
+            // on disk when the checkpoint is larger than the GPU working set. Macs with room load them too.
+            case .qwen4moe: 22 * gb
             }
         }
 
@@ -112,6 +118,7 @@ extension Model {
 
         var aboutText: String {
             switch self {
+            case .qwen4moe: "The latest Qwen mixture-of-experts model. On smaller Macs, part of it is read from disk as needed."
             case .qwen3coderNext, .qwen36moe, .qwen36regular, .qwen38regular: "A consistently well regarded all-round model by users and benchmarks."
             case .qwen36deckard: "Qwen 3.6 uncensored and trained on Deckard/PDK, and Claude 4.6 Opus Distill"
             case .gptOss: "Compact version of OpenAI's open-weight language model."
@@ -120,7 +127,7 @@ extension Model {
             case .llama: "The regular version of the latest Llama-3 model from Meta."
             case .gemma4: "The latest Gemma 4 model."
             case .gptOssLarge: "Full version of OpenAI's open-weight language model."
-            case .bonsai2: "Qwen 3.8 squeezed into ternary weights by Prism ML, at a fraction of the usual size."
+            case .bonsai25: "Qwen 3.8 squeezed into ternary weights by Prism ML, at a fraction of the usual size."
             }
         }
 
@@ -128,7 +135,8 @@ extension Model {
         /// for the user-adjustable context-size slider. Verified against each repo's config.json.
         var maxContextTokens: Int {
             switch self {
-            case .gemma4, .nemotron3, .qwen3coderNext, .qwen36deckard, .qwen36moe, .qwen36regular, .qwen38regular, .bonsai2: 262_144
+            case .gemma4, .nemotron3, .qwen3coderNext, .qwen36deckard, .qwen36moe, .qwen36regular, .qwen38regular, .bonsai25: 262_144
+            case .qwen4moe: 1_048_576
             case .gptOss, .gptOssLarge, .llama: 131_072
             case .smol: 65536
             }
@@ -142,7 +150,7 @@ extension Model {
             switch self {
             case .nemotron3, .qwen3coderNext:
                 40
-            case .gptOss, .gptOssLarge, .llama, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .bonsai2:
+            case .gptOss, .gptOssLarge, .llama, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .qwen4moe, .bonsai25:
                 20
             case .gemma4:
                 64
@@ -151,9 +159,9 @@ extension Model {
 
         private var defaultTopP: Float {
             switch self {
-            case .gemma4, .nemotron3, .qwen3coderNext:
+            case .gemma4, .nemotron3, .qwen3coderNext, .qwen4moe:
                 0.95
-            case .gptOss, .gptOssLarge, .llama, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .bonsai2:
+            case .gptOss, .gptOssLarge, .llama, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .bonsai25:
                 0.8
             }
         }
@@ -164,9 +172,9 @@ extension Model {
 
         private var defaultTemperature: Float {
             switch self {
-            case .gemma4, .nemotron3, .qwen3coderNext:
+            case .gemma4, .nemotron3, .qwen3coderNext, .qwen4moe:
                 1.0
-            case .gptOss, .gptOssLarge, .llama, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .bonsai2:
+            case .gptOss, .gptOssLarge, .llama, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .bonsai25:
                 0.7
             }
         }
@@ -177,26 +185,31 @@ extension Model {
 
         private var defaultFrequencyPenalty: Float {
             switch self {
-            case .nemotron3, .qwen3coderNext:
+            case .nemotron3, .qwen3coderNext, .qwen4moe:
                 0.0
-            case .gemma4, .gptOss, .gptOssLarge, .llama, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .bonsai2:
+            case .gemma4, .gptOss, .gptOssLarge, .llama, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .bonsai25:
                 0.7
             }
         }
 
         var supportsQuantisation: Bool {
             switch self {
-            case .gptOss, .gptOssLarge:
+            case .gptOss, .gptOssLarge, .qwen4moe:
                 false
-            case .gemma4, .llama, .nemotron3, .qwen3coderNext, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .bonsai2:
+            case .gemma4, .llama, .nemotron3, .qwen3coderNext, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .bonsai25:
                 true
             }
+        }
+
+        /// Whether the context can be capped to a rotating window. Qwen 4 refuses to run with one.
+        var supportsContextWindow: Bool {
+            self != .qwen4moe
         }
 
         var supportsThinkingSwitch: Bool {
             switch self {
             case .gemma4, // TODO: implement on system prompt for gemma4
-                    .nemotron3, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .bonsai2:
+                    .nemotron3, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .qwen4moe, .bonsai25:
                 true
             case .gptOss, .gptOssLarge, .llama, .qwen3coderNext:
                 false
@@ -209,9 +222,9 @@ extension Model {
 
         private var defaultPresentPenalty: Float {
             switch self {
-            case .nemotron3, .qwen3coderNext:
+            case .nemotron3, .qwen3coderNext, .qwen4moe:
                 1.0
-            case .gemma4, .gptOss, .gptOssLarge, .llama, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .bonsai2:
+            case .gemma4, .gptOss, .gptOssLarge, .llama, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .bonsai25:
                 1.5
             }
         }
@@ -220,7 +233,7 @@ extension Model {
             switch self {
             case .gptOss, .gptOssLarge, .llama, .nemotron3, .qwen3coderNext, .smol:
                 .llm
-            case .gemma4, .qwen36deckard, .qwen36moe, .qwen36regular, .qwen38regular, .bonsai2:
+            case .gemma4, .qwen36deckard, .qwen36moe, .qwen36regular, .qwen38regular, .qwen4moe, .bonsai25:
                 .vlm
             }
         }
@@ -229,13 +242,14 @@ extension Model {
             switch self {
             case .qwen3coderNext:
                 false
-            case .gemma4, .gptOss, .gptOssLarge, .llama, .nemotron3, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .bonsai2:
+            case .gemma4, .gptOss, .gptOssLarge, .llama, .nemotron3, .qwen36deckard, .qwen36moe, .qwen36regular, .smol, .qwen38regular, .qwen4moe, .bonsai25:
                 true
             }
         }
 
         var displayName: String {
             switch self {
+            case .qwen4moe: "Qwen 4 (MoE)"
             case .qwen38regular: "Qwen 3.8 Regular"
             case .qwen36regular: "Qwen 3.6 Regular"
             case .qwen36moe: "Qwen 3.6 (MoE)"
@@ -247,14 +261,15 @@ extension Model {
             case .gptOssLarge: "GPT OSS Regular"
             case .llama: "Llama 3.3"
             case .gemma4: "Gemma 4"
-            case .bonsai2: "Ternary Bonsai 2"
+            case .bonsai25: "Ternary Bonsai 2.5"
             }
         }
 
         var detail: String {
             switch self {
+            case .qwen4moe: "35b params MoE"
             case .qwen38regular: "27b params, OptiQ variant"
-            case .bonsai2: "27b params, ternary 2-bit"
+            case .bonsai25: "27b params, ternary 2-bit"
             case .qwen36moe: "35b params MoE, OptiQ variant"
             case .qwen36regular: "27b params, OptiQ variant"
             case .qwen36deckard: "40b params"
@@ -270,6 +285,7 @@ extension Model {
 
         var id: String {
             switch self {
+            case .qwen4moe: "7D1B0C52-3E8F-4A96-B2D4-95F6E0A7C318"
             case .qwen38regular: "E5816E2F-DB29-4A48-B7AB-0C4CFE0791FB"
             case .qwen36regular: "A16F4CE6-CC01-4EBC-9444-EC07E80FCA5C"
             case .qwen36moe: "231FF4DE-ECD2-45A1-87B5-79084B0ECFBF"
@@ -281,7 +297,7 @@ extension Model {
             case .llama: "73476AA8-9D1E-444C-B6C0-140A4682A67D"
             case .gemma4: "5B90E2EA-A97F-4AF5-BF99-F4E1C684D7D5"
             case .qwen36deckard: "8286D907-F97A-43C1-B046-2162D0CEE654"
-            case .bonsai2: "3F6C2A9E-7B41-4D8A-9E25-C1D07A4B8F63"
+            case .bonsai25: "3F6C2A9E-7B41-4D8A-9E25-C1D07A4B8F63"
             }
         }
 
